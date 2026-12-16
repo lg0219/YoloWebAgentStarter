@@ -13,7 +13,7 @@ export type AnnotationDraft = {
   bbox?: BBox;
   polygon?: [number, number][];
   obb?: OBB;
-  source: "manual" | "imported" | "sam" | "auto";
+  source: "manual" | "imported" | "sam" | "auto" | "vlm";
 };
 
 interface Props {
@@ -29,6 +29,10 @@ interface Props {
   onSamPoints?: (points: [number, number][]) => Promise<void>;
   samBusy?: boolean;
   samCapabilities?: SamCapabilities;
+  vlmAvailable?: boolean;
+  vlmBusy?: boolean;
+  vlmDefaultModel?: string;
+  onVlmSuggest?: (options: { model: string; classes: string[] }) => Promise<void>;
 }
 
 const MAX_WIDTH = 900;
@@ -42,7 +46,7 @@ type DrawingTool = "bbox" | "polygon" | "obb" | "sam" | "sam_point" | "hand";
 
 const taskTool = (taskType: TaskType): DrawingTool => ({ detect: "bbox", segment: "polygon", obb: "obb", classify: "bbox" } satisfies Record<TaskType, DrawingTool>)[taskType];
 
-export function AnnotationCanvas({ image, classes, annotations, activeClassId, selectedAnnotationId, onSelectAnnotation, taskType, onChange, onSamBox, onSamPoints, samBusy = false, samCapabilities }: Props) {
+export function AnnotationCanvas({ image, classes, annotations, activeClassId, selectedAnnotationId, onSelectAnnotation, taskType, onChange, onSamBox, onSamPoints, samBusy = false, samCapabilities, vlmAvailable = false, vlmBusy = false, vlmDefaultModel = "vlm-4b", onVlmSuggest }: Props) {
   const [imageElement, setImageElement] = useState<HTMLImageElement>();
   const [tool, setTool] = useState<DrawingTool>(() => taskTool(taskType));
   const [dragStart, setDragStart] = useState<[number, number]>();
@@ -51,6 +55,9 @@ export function AnnotationCanvas({ image, classes, annotations, activeClassId, s
   const [angle, setAngle] = useState(0);
   const [selectedObbId, setSelectedObbId] = useState<string>();
   const [selectedBboxId, setSelectedBboxId] = useState<string>();
+  const [vlmOpen, setVlmOpen] = useState(false);
+  const [vlmModel, setVlmModel] = useState(vlmDefaultModel);
+  const [vlmClassIds, setVlmClassIds] = useState<string[]>([]);
   const [displaySize, setDisplaySize] = useState({ width: MAX_WIDTH, height: MAX_HEIGHT });
   // （lg0219）zoom 只作用于显示层：Stage 的 scale 与 position，不影响任何归一化坐标的计算口径。
   const [zoom, setZoom] = useState(1);
@@ -101,7 +108,12 @@ export function AnnotationCanvas({ image, classes, annotations, activeClassId, s
     setDragEnd(undefined);
     setSelectedObbId(undefined);
     setSelectedBboxId(undefined);
+    setVlmOpen(false);
   }, [taskType, image.id]);
+
+  useEffect(() => {
+    setVlmModel(vlmDefaultModel);
+  }, [vlmDefaultModel]);
 
   useEffect(() => {
     if (tool === "sam_point" && !samCapabilities?.point_prompt_available) setTool("polygon");
@@ -211,6 +223,30 @@ export function AnnotationCanvas({ image, classes, annotations, activeClassId, s
   const canAnnotate = Boolean(activeClassId);
   const selectedAngle = selectedObb?.obb?.angle ?? angle;
   const draftObb = dragStart && dragEnd && tool === "obb" ? normalizeBBox(dragStart, dragEnd) : undefined;
+  const vlmModelOptions = Array.from(new Set([vlmDefaultModel || "vlm-4b", "vlm-2b", "vlm-4b"]));
+  const selectedVlmClasses = classes.filter((item) => vlmClassIds.includes(item.id));
+  const toggleVlmClass = (classId: string) => {
+    setVlmClassIds((ids) => ids.includes(classId) ? ids.filter((id) => id !== classId) : [...ids, classId]);
+  };
+  const toggleVlmPanel = () => {
+    if (vlmOpen) {
+      setVlmOpen(false);
+      return;
+    }
+    setVlmModel(vlmDefaultModel || "vlm-4b");
+    setVlmClassIds(activeClassId ? [activeClassId] : classes[0] ? [classes[0].id] : []);
+    setVlmOpen(true);
+  };
+  const submitVlm = async () => {
+    if (!onVlmSuggest || !selectedVlmClasses.length) return;
+    try {
+      await onVlmSuggest({ model: vlmModel, classes: selectedVlmClasses.map((item) => item.name) });
+      setVlmOpen(false);
+    } catch {
+      // The page-level request handler surfaces the error in the workspace banner.
+    }
+  };
+  const vlmModelLabel = (model: string) => model === "vlm-2b" ? "VLM1 2B（更快）" : model === "vlm-4b" ? "VLM1 4B（更准）" : model;
 
   return (
     <section className="canvas-card">
@@ -226,10 +262,57 @@ export function AnnotationCanvas({ image, classes, annotations, activeClassId, s
           {taskType === "segment" && <><button className={tool === "polygon" ? "button active" : "button"} disabled={!canAnnotate} onClick={() => { setTool("polygon"); setDragStart(undefined); }}>Polygon</button><button className={tool === "sam" ? "button active" : "button"} disabled={!canAnnotate || samBusy || !samCapabilities?.box_prompt_available} onClick={() => { setTool("sam"); setPolygonPoints([]); }}>{samConfigured ? "SAM 框选" : "框形建议"}</button><button className={tool === "sam_point" ? "button active" : "button"} disabled={!canAnnotate || samBusy || !pointPromptAvailable} title={pointPromptAvailable ? undefined : "配置 YWA_SAM_MODEL 后可用"} onClick={() => { setTool("sam_point"); setPolygonPoints([]); }}>{pointPromptAvailable ? "SAM 点选" : "SAM 点选（需配置）"}</button></>}
           {taskType === "obb" && <><button className={tool === "obb" ? "button active" : "button"} disabled={!canAnnotate} onClick={() => { setTool("obb"); setPolygonPoints([]); }}>OBB</button><label className="angle-input">角度<input aria-label="OBB angle" type="number" value={selectedAngle} onChange={(event) => { const nextAngle = Number(event.target.value); if (!Number.isFinite(nextAngle)) return; if (selectedObb?.obb) replaceObb(selectedObb.id, { ...toStageObb(selectedObb.obb), angle: nextAngle }); else setAngle(nextAngle); }} /></label>{selectedObb && <button className="button danger" onClick={removeSelectedObb}>删除所选 OBB</button>}</>}
           {tool === "polygon" && <button className="button primary" disabled={!canAnnotate} onClick={finishPolygon}>完成多边形</button>}
-          <button className="button danger" disabled={!annotations.length} onClick={clearAllDrafts}>清空全部草稿</button>
+          <button className="button danger" disabled={!annotations.length} onClick={clearAllDrafts}>清空全部草稿</button>{vlmAvailable && onVlmSuggest && taskType !== "classify" && <button className={vlmOpen ? "button active" : "button"} disabled={!canAnnotate || vlmBusy} title="按数据集类名调用 Ultralytics VLM1，为当前图片生成可确认的标注" onClick={toggleVlmPanel}>VLM 智能标注</button>}
         </div>
       </div>
       <p className="hint">当前类别：{classes.find((item) => item.id === activeClassId)?.name ?? "未选择"}。{!canAnnotate ? "请先在右侧新增一个类别，再开始绘制。" : taskType === "obb" ? selectedObb ? "已选中 OBB：拖动可移动，四角手柄可缩放，顶部圆形手柄可旋转。" : "拖拽创建 OBB；点击既有框即可选择、旋转、缩放或删除。" : taskType === "detect" && selectedBbox ? "已选中框：拖动可移动，四角手柄可调整大小；BBox 不支持旋转。" : tool === "sam" ? samConfigured ? "拖拽一个提示框，SAM 会返回可确认的多边形建议。" : "未配置 SAM：框选只会生成可审阅的矩形建议，不会运行模型推理。" : tool === "sam_point" ? "点击一个前景点，SAM 会返回可确认的多边形建议。" : taskType === "segment" && !samConfigured ? "SAM 未配置；可使用 Polygon，或使用仅供审阅的框形建议。" : "坐标以原图像素保存。"}</p>
+      {vlmOpen ? (
+        <section className="vlm-panel" role="dialog" aria-label="VLM 智能标注设置">
+          <header className="vlm-panel-head">
+            <div>
+              <span className="eyebrow">CLASS-PROMPTED ANNOTATION</span>
+              <h3>VLM 智能标注</h3>
+              <p>VLM1 只根据数据集类别名识别当前图片；结果先进入草稿，不会自动保存。</p>
+            </div>
+            <button className="button" disabled={vlmBusy} onClick={() => setVlmOpen(false)}>关闭</button>
+          </header>
+          <div className="vlm-panel-grid">
+            <label className="vlm-model-field">
+              <span>模型</span>
+              <select aria-label="VLM 模型" value={vlmModel} onChange={(event) => setVlmModel(event.target.value)} disabled={vlmBusy}>
+                {vlmModelOptions.map((model) => <option key={model} value={model}>{vlmModelLabel(model)}</option>)}
+              </select>
+              <small>VLM1 2B 速度更快，4B 通常更准确。</small>
+            </label>
+            <div className="vlm-class-field">
+              <span>本次问 VLM 的类名</span>
+              <div className="vlm-class-options">
+                {classes.map((item) => (
+                  <label className="vlm-class-option" key={item.id}>
+                    <input
+                      type="checkbox"
+                      aria-label={`VLM 类别 ${item.name}`}
+                      checked={vlmClassIds.includes(item.id)}
+                      disabled={vlmBusy}
+                      onChange={() => toggleVlmClass(item.id)}
+                    />
+                    <i style={{ background: item.color }} />
+                    <span>{item.class_index}. {item.name}</span>
+                  </label>
+                ))}
+              </div>
+              <small>默认勾选当前绘制类别；可勾选多个。类名越具体，识别越稳定。</small>
+            </div>
+          </div>
+          <footer className="vlm-panel-footer">
+            <span className="vlm-request-summary">本次发送：<strong>{selectedVlmClasses.length ? selectedVlmClasses.map((item) => item.name).join("、") : "未选择类别"}</strong></span>
+            <div className="settings-footer-actions">
+              <button className="button" disabled={vlmBusy} onClick={() => setVlmOpen(false)}>取消</button>
+              <button className="button primary" disabled={vlmBusy || !selectedVlmClasses.length} onClick={() => void submitVlm()}>{vlmBusy ? "识别中…" : "预测当前图片"}</button>
+            </div>
+          </footer>
+        </section>
+      ) : null}
       <div className="stage-wrap">
         {imageElement ? (
           <Stage

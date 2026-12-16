@@ -14,9 +14,9 @@ import { AutoAnnotationModal } from "./components/AutoAnnotationModal";
 import { ImportCenterModal } from "./components/ImportCenterModal";
 import { readLocale, saveLocale, type AppLocale } from "./locale";
 import { readBrandBar, saveBrandBar } from "./brandBar";
-import type { Annotation, BBox, ClassLabel, Dataset, DatasetQualityReport, DuplicateReport, ImageItem, SamCapabilities, SamPrediction, SplitName, TaskType, ValidationReport } from "./types";
+import type { Annotation, BBox, ClassLabel, Dataset, DatasetQualityReport, DuplicateReport, ImageItem, SamCapabilities, SamPrediction, VlmCapabilities, VlmPrediction, SplitName, TaskType, ValidationReport } from "./types";
 
-type View = "workspace" | "annotation" | "training" | "models" | "pipeline" | "agent" | "settings-llm" | "settings-sam" | "settings-annotation" | "settings-pipeline" | "settings-runtime" | "settings-language" | "logs";
+type View = "workspace" | "annotation" | "training" | "models" | "pipeline" | "agent" | "settings-llm" | "settings-sam" | "settings-vlm" | "settings-annotation" | "settings-pipeline" | "settings-runtime" | "settings-language" | "logs";
 const SETTINGS_PREFIX = "settings-";
 const isSettingsView = (value: View): value is Extract<View, `settings-${string}`> => value.startsWith(SETTINGS_PREFIX);
 type CardReportKind = "validation" | "quality" | "duplicates";
@@ -35,6 +35,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [samCapabilities, setSamCapabilities] = useState<SamCapabilities>();
+  const [vlmCapabilities, setVlmCapabilities] = useState<VlmCapabilities>();
   const [locale, setLocale] = useState<AppLocale>(() => readLocale());
   // 2026-11-06 新增：顶部品牌区显示开关（本机浏览器，见设置页「通用设置」）
   const [showBrandBar, setShowBrandBar] = useState<boolean>(() => readBrandBar());
@@ -104,6 +105,7 @@ export default function App() {
   useEffect(() => {
     refreshDatasets().catch((reason: unknown) => setError(errorMessage(reason)));
     api.getSystemInfo().then((info) => setSamCapabilities(info.sam)).catch((reason: unknown) => setError(errorMessage(reason)));
+    api.getSystemInfo().then((info) => setVlmCapabilities(info.vlm)).catch(() => undefined);
     api.getPipelineSettings()
       .then((settings) => setPipelineEnabled(settings.enabled))
       .catch(() => setPipelineEnabled(false));
@@ -112,8 +114,15 @@ export default function App() {
         .then((settings) => setPipelineEnabled(settings.enabled))
         .catch(() => undefined);
     };
+    const onVlmSettings = () => {
+      api.getSystemInfo().then((info) => setVlmCapabilities(info.vlm)).catch(() => undefined);
+    };
     window.addEventListener("pipeline-settings-changed", onPipelineSettings);
-    return () => window.removeEventListener("pipeline-settings-changed", onPipelineSettings);
+    window.addEventListener("vlm-settings-changed", onVlmSettings);
+    return () => {
+      window.removeEventListener("pipeline-settings-changed", onPipelineSettings);
+      window.removeEventListener("vlm-settings-changed", onVlmSettings);
+    };
   }, []);
 
   const run = async (action: () => Promise<void>) => {
@@ -306,7 +315,7 @@ export default function App() {
             finally { setBusy(false); }
           }}
           busy={busy}
-          samCapabilities={samCapabilities}
+          samCapabilities={samCapabilities} vlmCapabilities={vlmCapabilities} onVlmPredict={async (task, options) => { setBusy(true); setError(""); try { return await api.vlmPredict({ image_id: selectedImage.id, task, model: options.model, classes: options.classes }); } catch (reason) { setError(errorMessage(reason)); throw reason; } finally { setBusy(false); } }}
         />
       ) : view === "training" && displayedDataset ? (
         <TrainingView
@@ -338,6 +347,7 @@ export default function App() {
           onTabChange={(tab) => setView(`settings-${tab}` as View)}
           onSamSettingsChange={() => {
             api.getSystemInfo().then((info) => setSamCapabilities(info.sam)).catch(() => undefined);
+            api.getSystemInfo().then((info) => setVlmCapabilities(info.vlm)).catch(() => undefined);
           }}
         />
       ) : view === "pipeline" && pipelineEnabled ? (
@@ -568,7 +578,7 @@ const IMAGE_SPLIT_FILTERS: Array<{ value: SplitName | ""; label: string }> = [
   { value: "test", label: "test" },
 ];
 
-export function AnnotationView(props: { dataset: Dataset; image: ImageItem; images?: ImageItem[]; onImageSelect?: (image: ImageItem) => void; classes: ClassLabel[]; annotations: Annotation[]; activeClassId: string; onClassChange: (id: string) => void; onBack: () => void; onPrevious?: () => void; onNext?: () => void; hasPrevious?: boolean; hasNext?: boolean; onSave: (drafts: AnnotationDraft[]) => void; onDirtyChange?: (dirty: boolean) => void; onCreateClass?: (name: string, color: string) => Promise<ClassLabel | undefined>; onDeleteClass?: (id: string) => Promise<void>; onSam: (box: BBox) => Promise<SamPrediction>; onSamPoints: (points: [number, number][]) => Promise<SamPrediction>; busy: boolean; samCapabilities?: SamCapabilities }) {
+export function AnnotationView(props: { dataset: Dataset; image: ImageItem; images?: ImageItem[]; onImageSelect?: (image: ImageItem) => void; classes: ClassLabel[]; annotations: Annotation[]; activeClassId: string; onClassChange: (id: string) => void; onBack: () => void; onPrevious?: () => void; onNext?: () => void; hasPrevious?: boolean; hasNext?: boolean; onSave: (drafts: AnnotationDraft[]) => void; onDirtyChange?: (dirty: boolean) => void; onCreateClass?: (name: string, color: string) => Promise<ClassLabel | undefined>; onDeleteClass?: (id: string) => Promise<void>; onSam: (box: BBox) => Promise<SamPrediction>; onSamPoints: (points: [number, number][]) => Promise<SamPrediction>; busy: boolean; samCapabilities?: SamCapabilities; vlmCapabilities?: VlmCapabilities; onVlmPredict?: (task: "detect" | "segment" | "obb", options: { model: string; classes: string[] }) => Promise<VlmPrediction> }) {
   const toDraft = (item: Annotation): AnnotationDraft => ({ id: item.id, class_id: item.class_id, type: item.type, bbox: item.bbox ?? undefined, polygon: item.polygon ?? undefined, obb: item.obb ?? undefined, source: item.source });
   const [drafts, setDrafts] = useState<AnnotationDraft[]>(props.annotations.map(toDraft));
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
@@ -618,6 +628,21 @@ export function AnnotationView(props: { dataset: Dataset; image: ImageItem; imag
       // The page-level request handler has already surfaced the error.
     }
   };
+  const requestVlm = async (options: { model: string; classes: string[] }) => {
+    if (!props.onVlmPredict) return;
+    const task = props.dataset.task_type;
+    if (task !== "detect" && task !== "segment" && task !== "obb") return;
+    try {
+      const result = await props.onVlmPredict(task, options);
+      const proposed = result.proposals.map((item) => ({ id: newDraftId(), class_id: item.class_id, type: item.type, bbox: item.bbox ?? undefined, polygon: item.polygon ?? undefined, obb: item.obb ?? undefined, source: "vlm" as const }));
+      if (proposed.length) setDrafts((items) => [...items, ...proposed]);
+      const classSummary = result.requested_classes.join("、");
+      const unmatched = result.unmatched_count ? `，另有 ${result.unmatched_count} 个结果未匹配数据集类别` : "";
+      window.alert(proposed.length ? `VLM 按「${classSummary}」返回 ${proposed.length} 个建议${unmatched}，已加入草稿，请人工确认后保存。` : `VLM 按「${classSummary}」未返回可用的建议。`);
+    } catch {
+      // Page-level handler already surfaced the error.
+    }
+  };
   const annotated = drafts.map((draft, index) => { const classItem = props.classes.find((item) => item.id === draft.class_id); return { ...draft, id: draft.id ?? `draft-${index}`, image_id: props.image.id, dataset_id: props.dataset.id, class_index: classItem?.class_index ?? 0, label: classItem?.name ?? "未选择类别", color: classItem?.color ?? "#f97316", created_at: "", updated_at: "" }; }) as Annotation[];
   const chooseClass = (classId: string) => setDrafts([{ class_id: classId, type: "classify", source: "manual" }]);
   const changeDraftClass = (index: number, classId: string) => setDrafts((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, class_id: classId } : item));
@@ -648,7 +673,7 @@ export function AnnotationView(props: { dataset: Dataset; image: ImageItem; imag
   useEffect(() => { const onKey = (event: KeyboardEvent) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) return; if ((event.key === "Delete" || event.key === "Backspace") && selectedAnnotationId) { event.preventDefault(); deleteAnnotation(selectedAnnotationId); return; } if (event.key === "Escape") { setSelectedAnnotationId(null); return; } if (event.key === "ArrowLeft" && props.hasPrevious && !props.busy) props.onPrevious?.(); if (event.key === "ArrowRight" && props.hasNext && !props.busy) props.onNext?.(); if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); props.onSave(drafts); } }; window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); }, [drafts, props, selectedAnnotationId]);
   return <main className="annotation-layout"><div className="annotation-head"><button className="button" onClick={props.onBack}>← 返回数据集</button><div><span className="eyebrow">{props.dataset.name} / {props.dataset.task_type}</span><h1>{props.image.file_name}</h1><p className="muted">←/→ 切换图片 · ⌘/Ctrl+S 保存 <span className={`annotation-save-state${isDirty ? " dirty" : ""}`} role="status">· {isDirty ? "未保存修改" : "已保存"}</span></p></div><div className="annotation-navigation" aria-label="图片导航">{props.onPrevious && <button className="button" disabled={props.busy || !props.hasPrevious} title="上一张（←）" onClick={props.onPrevious}>← 上一张</button>}{props.onNext && <button className="button" disabled={props.busy || !props.hasNext} title="下一张（→）" onClick={props.onNext}>下一张 →</button>}</div><div className="annotation-actions"><select aria-label="当前类别" value={activeClassId} disabled={!props.classes.length} onChange={(event) => props.onClassChange(event.target.value)}>{!props.classes.length && <option value="">请先新增类别</option>}{props.classes.map((item) => <option key={item.id} value={item.id}>{item.class_index}: {item.name}</option>)}</select><button className="button primary" disabled={props.busy || !activeClassId} onClick={() => props.onSave(drafts)}>保存标注</button></div></div><div className="annotation-body">
     {props.images && props.images.length > 0 && <aside className="annotation-image-sidebar panel"><div className="annotation-list-heading"><span className="eyebrow">DATASET IMAGES</span><strong>{imageCount} 张图片</strong></div><div className="annotation-image-split-tabs" role="tablist" aria-label="按数据集 split 筛选图片">{IMAGE_SPLIT_FILTERS.map((filter) => <button key={filter.value || "all"} type="button" role="tab" aria-selected={imageSplitFilter === filter.value} className={imageSplitFilter === filter.value ? "active" : ""} onClick={() => setImageSplitFilter(filter.value)}>{filter.label}</button>)}</div><div className="annotation-image-list">{filteredImages.slice(imagePage * ANNOTATION_IMAGE_PAGE_SIZE, (imagePage + 1) * ANNOTATION_IMAGE_PAGE_SIZE).map((item, index) => { const absoluteIndex = imagePage * ANNOTATION_IMAGE_PAGE_SIZE + index; return <button key={item.id} className={item.id === props.image.id ? "annotation-image-item active" : "annotation-image-item"} aria-label={`选择图片 ${item.file_name}`} onClick={() => props.onImageSelect?.(item)}><img src={apiUrl(item.file_url)} alt="" /><span className="annotation-image-copy"><strong>{String(absoluteIndex + 1).padStart(2, "0")} · {item.file_name}</strong><small className={item.status === "annotated" ? "annotated" : "unannotated"}>{item.split} · {item.status === "annotated" ? "已标注" : "未标注"}</small></span></button>; })}{!filteredImages.length && <p className="annotation-empty-state">当前 split 没有图片。</p>}</div>{imagePageCount > 1 && <div className="annotation-image-pagination"><button className="button" disabled={imagePage === 0} onClick={() => setImagePage((page) => Math.max(0, page - 1))}>上一页</button><span>第 {imagePage + 1} / {imagePageCount} 页</span><button className="button" disabled={imagePage >= imagePageCount - 1} onClick={() => setImagePage((page) => Math.min(imagePageCount - 1, page + 1))}>下一页</button></div>}</aside>}
-    <div className="annotation-canvas-column">{props.dataset.task_type === "classify" ? <section className="canvas-card classification-card"><span className="eyebrow">IMAGE CLASSIFICATION</span><h2>选择这张图片的唯一类别</h2><p className="hint">分类数据集每张图片只能保存一个类别，训练时会按 train/类别名/图片 导出。</p>{props.classes.length ? <div className="class-strip">{props.classes.map((item) => <button key={item.id} className={drafts[0]?.class_id === item.id ? "class-chip active" : "class-chip"} onClick={() => chooseClass(item.id)}><i style={{ background: item.color }} />{item.class_index}: {item.name}</button>)}</div> : <p className="annotation-empty-state">还没有类别，请在右侧“类别”面板中新增一个类别。</p>}</section> : <AnnotationCanvas image={props.image} classes={props.classes} annotations={annotated} activeClassId={activeClassId} selectedAnnotationId={selectedAnnotationId} onSelectAnnotation={setSelectedAnnotationId} taskType={props.dataset.task_type} onChange={setDrafts} onSamBox={props.dataset.task_type === "segment" && activeClassId ? requestSam : undefined} onSamPoints={props.dataset.task_type === "segment" && activeClassId ? requestSamPoints : undefined} samBusy={props.busy} samCapabilities={props.samCapabilities} />}</div>
+    <div className="annotation-canvas-column">{props.dataset.task_type === "classify" ? <section className="canvas-card classification-card"><span className="eyebrow">IMAGE CLASSIFICATION</span><h2>选择这张图片的唯一类别</h2><p className="hint">分类数据集每张图片只能保存一个类别，训练时会按 train/类别名/图片 导出。</p>{props.classes.length ? <div className="class-strip">{props.classes.map((item) => <button key={item.id} className={drafts[0]?.class_id === item.id ? "class-chip active" : "class-chip"} onClick={() => chooseClass(item.id)}><i style={{ background: item.color }} />{item.class_index}: {item.name}</button>)}</div> : <p className="annotation-empty-state">还没有类别，请在右侧“类别”面板中新增一个类别。</p>}</section> : <AnnotationCanvas image={props.image} classes={props.classes} annotations={annotated} activeClassId={activeClassId} selectedAnnotationId={selectedAnnotationId} onSelectAnnotation={setSelectedAnnotationId} taskType={props.dataset.task_type} onChange={setDrafts} onSamBox={props.dataset.task_type === "segment" && activeClassId ? requestSam : undefined} onSamPoints={props.dataset.task_type === "segment" && activeClassId ? requestSamPoints : undefined} samBusy={props.busy} samCapabilities={props.samCapabilities} vlmAvailable={Boolean(props.vlmCapabilities?.available)} vlmBusy={props.busy} vlmDefaultModel={props.vlmCapabilities?.model} onVlmSuggest={requestVlm} />}</div>
     <aside className="annotation-sidebar panel"><section className="annotation-class-manager"><div className="annotation-sidebar-heading"><div><span className="eyebrow">LABEL CLASSES</span><h2>{props.classes.length} 个类别</h2></div><button type="button" className="button" disabled={props.busy || !props.onCreateClass} onClick={() => setShowClassForm((value) => !value)}>{showClassForm ? "收起" : "+ 新增类别"}</button></div>{showClassForm && <form className="annotation-class-form" onSubmit={(event) => void addClass(event)}><label><span>类别名称</span><input autoFocus value={newClassName} placeholder="例如：person" onChange={(event) => setNewClassName(event.target.value)} /></label><div className="annotation-class-form-row"><label><span>颜色</span><input aria-label="类别颜色" type="color" value={newClassColor} onChange={(event) => setNewClassColor(event.target.value)} /></label><button className="button primary" type="submit" disabled={props.busy || !newClassName.trim()}>添加</button></div>{classError && <small className="annotation-form-error">{classError}</small>}</form>}<div className="annotation-class-list">{props.classes.map((item) => <div className="annotation-class-row" key={item.id}><button type="button" className={`annotation-class-item${item.id === activeClassId ? " active" : ""}`} onClick={() => props.onClassChange(item.id)}><i style={{ background: item.color }} /><span><strong>{item.class_index}. {item.name}</strong><small>{item.id === activeClassId ? "当前绘制类别" : "点击切换"}</small></span></button><button type="button" className="annotation-delete-button" aria-label={`删除类别 ${item.name}`} title="删除此类别" disabled={props.busy || !props.onDeleteClass} onClick={(event) => { event.stopPropagation(); if (props.onDeleteClass && window.confirm(`确定删除类别「${item.name}」？`)) void props.onDeleteClass(item.id); }}><TrashIcon /></button></div>)}{!props.classes.length && <p className="muted">先新增一个类别，标注对象就不会再显示为“未选择类别”。</p>}</div></section><section className="annotation-shape-list"><div className="annotation-sidebar-heading"><div><span className="eyebrow">SAVED SHAPES</span><h2>{drafts.length} 个标注</h2></div></div>{drafts.map((draft, index) => { const id = draftId(draft, index); return <div className={`shape-row${id === selectedAnnotationId ? " active" : ""}`} key={id} role="button" tabIndex={0} onClick={() => setSelectedAnnotationId(id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedAnnotationId(id); } }}><span className="shape-index">{index + 1}</span><div><select className="shape-class-select" aria-label={`标注 ${index + 1} 类别`} value={draft.class_id} disabled={!props.classes.length} onClick={(event) => event.stopPropagation()} onChange={(event) => changeDraftClass(index, event.target.value)}>{!props.classes.length && <option value="">未选择类别</option>}{props.classes.map((item) => <option key={item.id} value={item.id}>{item.class_index}: {item.name}</option>)}</select><small>{annotationLabel(draft.type)}</small></div><button type="button" className="annotation-delete-button" aria-label={`删除标注 ${index + 1}`} title="删除此标注" onClick={(event) => { event.stopPropagation(); deleteAnnotation(id); }} onKeyDown={(event) => event.stopPropagation()}><TrashIcon /></button></div>; })}{!drafts.length && <p className="muted">{props.dataset.task_type === "classify" ? "请选择一个类别。" : "在图片上拖拽或点击创建标注。"}</p>}</section></aside></div></main>;
 }
 

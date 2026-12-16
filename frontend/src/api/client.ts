@@ -18,6 +18,9 @@ import type {
   AutoAnnotationLog,
   AutoAnnotationTask,
   SamPrediction,
+  VlmPrediction,
+  VlmSettings,
+  VlmConnectionTestResult,
   SamSettings,
   LLMSettings,
   LLMConnectionTestResult,
@@ -124,6 +127,13 @@ export const api = {
     }),
   samPredict: (payload: { image_id: string; class_id: string; prompt_type: "box" | "point"; box?: { x: number; y: number; width: number; height: number }; points?: { x: number; y: number; label?: 0 | 1 }[] }) =>
     request<SamPrediction>("/api/sam/predict", json(payload)),
+  getVlmSettings: () => request<VlmSettings>("/api/vlm/settings"),
+  updateVlmSettings: (payload: Omit<VlmSettings, "api_key_configured"> & { api_key?: string }) =>
+    request<VlmSettings>("/api/vlm/settings", json(payload, "PUT")),
+  testVlmConnection: (payload: { api_base: string; api_key?: string; timeout_seconds: number }) =>
+    request<VlmConnectionTestResult>("/api/vlm/test", json(payload)),
+  vlmPredict: (payload: { image_id: string; task: "detect" | "segment" | "obb"; model?: string; classes?: string[] }) =>
+    request<VlmPrediction>("/api/vlm/predict", json(payload)),
   validateDataset: (datasetId: string) => request<ValidationReport>(`/api/datasets/${datasetId}/validate`, { method: "POST" }),
   qualityReport: (datasetId: string) => request<DatasetQualityReport>(`/api/datasets/${datasetId}/quality/report`),
   duplicateReport: (datasetId: string) => request<DuplicateReport>(`/api/datasets/${datasetId}/duplicates`),

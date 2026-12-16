@@ -54,6 +54,7 @@ const image: ImageItem = {
 };
 
 const classes: ClassLabel[] = [{ id: "cls-1", dataset_id: "ds-1", class_index: 0, name: "vehicle", color: "#22c55e", created_at: "", updated_at: "" }];
+const personClass: ClassLabel = { id: "cls-2", dataset_id: "ds-1", class_index: 1, name: "person", color: "#3157d5", created_at: "", updated_at: "" };
 
 const annotation: Annotation = {
   id: "ann-1",
@@ -168,6 +169,44 @@ describe("AnnotationCanvas OBB interactions", () => {
     expect(confirm).toHaveBeenCalledOnce();
     expect(onChange).toHaveBeenCalledWith([]);
     confirm.mockRestore();
+  });
+
+  it("asks the official class-prompted VLM with the selected model and classes", async () => {
+    const onVlmSuggest = vi.fn(async () => undefined);
+    await act(async () => {
+      root?.render(
+        <AnnotationCanvas
+          image={image}
+          classes={[...classes, personClass]}
+          annotations={[]}
+          activeClassId="cls-1"
+          taskType="detect"
+          onChange={vi.fn()}
+          vlmAvailable
+          vlmDefaultModel="vlm-4b"
+          onVlmSuggest={onVlmSuggest}
+        />,
+      );
+    });
+
+    const open = Array.from(container?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((item) => item.textContent === "VLM 智能标注");
+    act(() => open?.click());
+    expect(container?.textContent).toContain("VLM1 只根据数据集类别名识别当前图片");
+    expect(container?.querySelector<HTMLInputElement>("input[aria-label='VLM 类别 vehicle']")?.checked).toBe(true);
+    expect(container?.querySelector<HTMLInputElement>("input[aria-label='VLM 类别 person']")?.checked).toBe(false);
+
+    const model = container?.querySelector<HTMLSelectElement>("select[aria-label='VLM 模型']");
+    act(() => {
+      if (model) model.value = "vlm-2b";
+      model?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const person = container?.querySelector<HTMLInputElement>("input[aria-label='VLM 类别 person']");
+    act(() => person?.click());
+    expect(container?.textContent).toContain("本次发送：vehicle、person");
+
+    const predict = Array.from(container?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((item) => item.textContent === "预测当前图片");
+    await act(async () => predict?.click());
+    expect(onVlmSuggest).toHaveBeenCalledWith({ model: "vlm-2b", classes: ["vehicle", "person"] });
   });
 
   it("blocks drawing until a class is selected", async () => {

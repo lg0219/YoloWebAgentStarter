@@ -31,6 +31,9 @@ from app.settings.schemas import (
     RuntimeSettingsUpdate,
     SamSettingsResponse,
     SamSettingsUpdate,
+    VlmSettingsInternal,
+    VlmSettingsOut,
+    VlmSettingsUpdate,
 )
 
 
@@ -389,6 +392,45 @@ class SettingsService:
             temporary.replace(self.path)
         except OSError as exc:
             raise ValidationError("settings_write_failed", "本地设置无法保存。") from exc
+
+    # --- （lg0219）VLM 标注建议：Ultralytics Platform 云端模型（单图建议，人工确认） ---
+
+    def get_vlm_settings_internal(self) -> "VlmSettingsInternal":
+        section = self._read().get("vlm", {})
+        if not isinstance(section, dict):
+            section = {}
+        api_key = str(section.get("api_key", "") or "").strip()
+        return VlmSettingsInternal(
+            enabled=bool(section.get("enabled", False)),
+            api_base=(str(section.get("api_base", "") or "").strip() or "https://api.ultralytics.com"),
+            model=(str(section.get("model", "") or "").strip() or "vlm-4b"),
+            timeout_seconds=int(section.get("timeout_seconds", 60)),
+            api_key_configured=bool(api_key),
+            api_key=api_key,
+        )
+
+    def get_vlm_settings(self) -> VlmSettingsOut:
+        current = self.get_vlm_settings_internal()
+        return VlmSettingsOut(
+            enabled=current.enabled,
+            api_base=current.api_base,
+            model=current.model,
+            timeout_seconds=current.timeout_seconds,
+            api_key_configured=current.api_key_configured,
+        )
+
+    def update_vlm_settings(self, payload: VlmSettingsUpdate) -> VlmSettingsOut:
+        data = self._read()
+        section = dict(data.get("vlm") or {})
+        section["enabled"] = payload.enabled
+        section["api_base"] = payload.api_base.strip() or "https://api.ultralytics.com"
+        section["model"] = payload.model.strip() or "vlm-4b"
+        section["timeout_seconds"] = payload.timeout_seconds
+        if payload.api_key is not None and payload.api_key.strip():
+            section["api_key"] = payload.api_key.strip()
+        data["vlm"] = section
+        self._write(data)
+        return self.get_vlm_settings()
 
 
 # Backward-compatible name used across SAM routers/tests.

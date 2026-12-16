@@ -10,10 +10,12 @@ import type {
   PipelineSettings,
   RuntimeSettings,
   SamSettings,
+  VlmSettings,
+  VlmConnectionTestResult,
   TrainingDevice,
 } from "../types";
 
-export type SettingsTab = "llm" | "sam" | "annotation" | "pipeline" | "runtime" | "language";
+export type SettingsTab = "llm" | "sam" | "vlm" | "annotation" | "pipeline" | "runtime" | "language";
 
 type LlmFormState = LLMSettings & { api_key: string };
 
@@ -27,6 +29,8 @@ const copy = {
     local: "本地",
     llmNav: "Agent LLM",
     llmNavDescription: "Provider、模型与 API Key",
+    vlmNav: "云端 VLM",
+    vlmNavDescription: "Ultralytics Platform 标注建议",
     samNav: "SAM 辅助",
     samNavDescription: "模型、设备与建议方式",
     generalNav: "通用设置",
@@ -59,6 +63,21 @@ const copy = {
     llmReady: "已启用",
     llmLocal: "本地规则",
     llmFooter: "测试不会落盘。空 API Key 在保存时保留已有密钥。",
+    vlmTitle: "云端 VLM 标注建议",
+    vlmSubtitle: "调用 Ultralytics Platform 视觉模型，为单张图片生成可确认的标注建议；不会自动保存。",
+    vlmEnabled: "启用云端 VLM",
+    vlmEnabledHint: "关闭后标注页不显示 VLM 智能标注按钮，也不发起云端请求。",
+    vlmApiBase: "接口地址",
+    vlmApiBaseHint: "默认 https://api.ultralytics.com",
+    vlmModel: "模型",
+    vlmModelHint: "例如 vlm-4b、vlm-2b、florence2。",
+    vlmApiKey: "API Key",
+    vlmApiKeyKeep: "已配置密钥：留空则保留原值",
+    vlmTest: "测试连接",
+    vlmTesting: "测试中…",
+    vlmSave: "保存 VLM 设置",
+    vlmSaved: "VLM 设置已保存",
+    vlmFooter: "建议只用于 detect/segment/obb，必须人工确认后保存；每次成功调用会消耗 Ultralytics 积分。",
     samTitle: "SAM 辅助标注",
     samSubtitle: "配置 segment 标注页使用的交互式 SAM 建议。建议结果仍需人工确认后保存。",
     samEnabled: "启用 SAM 辅助",
@@ -157,6 +176,8 @@ const copy = {
     local: "Local",
     llmNav: "Agent LLM",
     llmNavDescription: "Provider, model, and API key",
+    vlmNav: "Cloud VLM",
+    vlmNavDescription: "Ultralytics Platform proposals",
     samNav: "SAM assist",
     samNavDescription: "Model, device, and proposal behavior",
     generalNav: "General",
@@ -189,6 +210,21 @@ const copy = {
     llmReady: "Enabled",
     llmLocal: "Local rules",
     llmFooter: "Tests do not persist. An empty API key keeps the existing secret on save.",
+    vlmTitle: "Cloud VLM annotation assist",
+    vlmSubtitle: "Calls the Ultralytics Platform vision model to propose annotations for one image. Nothing is saved automatically.",
+    vlmEnabled: "Enable cloud VLM",
+    vlmEnabledHint: "When off, the annotation page hides the VLM smart annotation button and makes no cloud requests.",
+    vlmApiBase: "API base URL",
+    vlmApiBaseHint: "Defaults to https://api.ultralytics.com",
+    vlmModel: "Model",
+    vlmModelHint: "For example vlm-4b, vlm-2b, florence2.",
+    vlmApiKey: "API key",
+    vlmApiKeyKeep: "Key configured — leave blank to keep it",
+    vlmTest: "Test connection",
+    vlmTesting: "Testing…",
+    vlmSave: "Save VLM settings",
+    vlmSaved: "VLM settings saved",
+    vlmFooter: "Proposals apply to detect/segment/obb only and must be reviewed before saving. Each successful call consumes Ultralytics credits.",
     samTitle: "SAM assisted annotation",
     samSubtitle: "Configure interactive SAM proposals for segment annotation. Review every proposal before saving it.",
     samEnabled: "Enable SAM assist",
@@ -371,6 +407,13 @@ export function SettingsView({
             onClick={() => onTabChange("sam")}
           />
           <SettingsNavigationItem
+            active={tab === "vlm"}
+            icon={<LlmIcon />}
+            title={text.vlmNav}
+            description={text.vlmNavDescription}
+            onClick={() => onTabChange("vlm")}
+          />
+          <SettingsNavigationItem
             active={tab === "annotation"}
             icon={<AnnotationIcon />}
             title={text.annotationNav}
@@ -404,6 +447,8 @@ export function SettingsView({
             <LlmSettingsPanel locale={locale} text={text} />
           ) : tab === "sam" ? (
             <SamSettingsPanel locale={locale} text={text} onSamSettingsChange={onSamSettingsChange} />
+          ) : tab === "vlm" ? (
+            <VlmSettingsPanel locale={locale} text={text} />
           ) : tab === "annotation" ? (
             <AnnotationSettingsPanel locale={locale} text={text} />
           ) : tab === "pipeline" ? (
@@ -812,6 +857,140 @@ function SamSettingsPanel({ locale, text, onSamSettingsChange }: { locale: AppLo
         <button className="button primary" disabled={saving} onClick={() => void save()}>
           {saving ? "…" : text.saveSam}
         </button>
+      </footer>
+    </section>
+  );
+}
+
+
+function VlmSettingsPanel({ locale, text }: { locale: AppLocale; text: SettingsText }) {
+  const [settings, setSettings] = useState<VlmSettings>();
+  const [apiKey, setApiKey] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    void api
+      .getVlmSettings()
+      .then(setSettings)
+      .catch((reason) => setError(reason instanceof Error ? reason.message : text.error))
+      .finally(() => setBusy(false));
+  }, [text.error]);
+
+  const save = async () => {
+    if (!settings) return;
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const saved = await api.updateVlmSettings({
+        enabled: settings.enabled,
+        api_base: settings.api_base,
+        model: settings.model,
+        timeout_seconds: settings.timeout_seconds,
+        api_key: apiKey,
+      });
+      setSettings(saved);
+      setApiKey("");
+      setMessage(text.vlmSaved);
+      window.dispatchEvent(new Event("vlm-settings-changed"));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : text.error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const test = async () => {
+    if (!settings) return;
+    setTesting(true);
+    setError("");
+    setMessage("");
+    try {
+      const result: VlmConnectionTestResult = await api.testVlmConnection({
+        api_base: settings.api_base,
+        api_key: apiKey,
+        timeout_seconds: settings.timeout_seconds,
+      });
+      if (result.ok) setMessage(result.message);
+      else setError(result.message);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : text.error);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  if (busy) return <section className="panel settings-card"><p className="muted settings-loading">{text.loading}</p></section>;
+  if (!settings) return <section className="panel settings-card"><div className="validation invalid">{error || text.error}</div></section>;
+  const status = settings.enabled ? (settings.api_key_configured ? text.ready : text.vlmApiKey) : text.disabledStatus;
+  return (
+    <section className="panel settings-card">
+      <header className="settings-card-head">
+        <div className="settings-card-icon"><LlmIcon /></div>
+        <div>
+          <h2>{text.vlmTitle}</h2>
+          <p>{text.vlmSubtitle}</p>
+        </div>
+        <span className={`settings-status ${settings.enabled && settings.api_key_configured ? "ready" : "disabled"}`}>{status}</span>
+      </header>
+      {error ? <div className="validation invalid"><span>{error}</span></div> : null}
+      {message ? <div className="validation valid"><span>{message}</span></div> : null}
+      <div className="settings-form-grid">
+        <label className="settings-toggle">
+          <input
+            type="checkbox"
+            checked={settings.enabled}
+            onChange={(event) => setSettings({ ...settings, enabled: event.target.checked })}
+          />
+          <span>
+            <strong>{text.vlmEnabled}</strong>
+            <small>{text.vlmEnabledHint}</small>
+          </span>
+        </label>
+        <label>
+          <span>{text.vlmApiBase}</span>
+          <input value={settings.api_base} onChange={(event) => setSettings({ ...settings, api_base: event.target.value })} />
+          <small>{text.vlmApiBaseHint}</small>
+        </label>
+        <label>
+          <span>{text.vlmModel}</span>
+          <input value={settings.model} placeholder="vlm-4b" onChange={(event) => setSettings({ ...settings, model: event.target.value })} />
+          <small>{text.vlmModelHint}</small>
+        </label>
+        <label>
+          <span>{text.vlmApiKey}</span>
+          <input
+            type="password"
+            value={apiKey}
+            placeholder={settings.api_key_configured ? text.vlmApiKeyKeep : ""}
+            onChange={(event) => setApiKey(event.target.value)}
+          />
+        </label>
+        <label>
+          <span>{text.timeout}</span>
+          <input
+            type="number"
+            min={5}
+            max={600}
+            value={settings.timeout_seconds}
+            onChange={(event) => setSettings({ ...settings, timeout_seconds: Number(event.target.value) })}
+          />
+        </label>
+      </div>
+      <footer className="settings-footer">
+        <span>{text.vlmFooter}</span>
+        <div className="settings-footer-actions">
+          <button className="button" disabled={testing || saving} onClick={() => void test()}>
+            {testing ? text.vlmTesting : text.vlmTest}
+          </button>
+          <button className="button primary" disabled={saving || testing} onClick={() => void save()}>
+            {saving ? "…" : text.vlmSave}
+          </button>
+        </div>
       </footer>
     </section>
   );

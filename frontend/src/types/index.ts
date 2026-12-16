@@ -112,7 +112,7 @@ export interface Annotation {
   bbox: BBox | null;
   polygon: [number, number][] | null;
   obb: OBB | null;
-  source: "manual" | "imported" | "sam" | "auto";
+  source: "manual" | "imported" | "sam" | "auto" | "vlm";
   created_at: string;
   updated_at: string;
 }
@@ -198,6 +198,7 @@ export interface SystemInfo {
   import_root: string;
   auth_enabled: boolean;
   sam: SamCapabilities;
+  vlm?: VlmCapabilities;
   training_devices?: TrainingDevice[];
 }
 
@@ -565,4 +566,48 @@ export interface TrainingEngineCapability {
   allows_blank_model?: boolean;
   // 引擎可选的模型档位；有值时不走「下载权重」流程
   model_choices?: string[];
+}
+// （lg0219）Ultralytics Platform VLM 标注建议（单图、人工确认）。
+export interface VlmProposal {
+  id: string;
+  class_id: string;
+  class_name: string;
+  label: string;
+  type: "bbox" | "polygon" | "obb";
+  bbox: BBox | null;
+  polygon: [number, number][] | null;
+  obb: OBB | null;
+  confidence: number | null;
+}
+
+export interface VlmPrediction {
+  image_id: string;
+  task: "detect" | "segment" | "obb";
+  model: string;
+  proposals: VlmProposal[];
+  requested_classes: string[];
+  raw_count: number;
+  unmatched_count: number;
+}
+
+export interface VlmSettings {
+  enabled: boolean;
+  api_base: string;
+  model: string;
+  timeout_seconds: number;
+  api_key_configured: boolean;
+}
+
+export interface VlmConnectionTestResult {
+  ok: boolean;
+  message: string;
+  code?: string;
+  http_status?: number | null;
+}
+
+export interface VlmCapabilities {
+  enabled: boolean;
+  model: string;
+  api_key_configured: boolean;
+  available: boolean;
 }

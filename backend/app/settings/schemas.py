@@ -138,3 +138,24 @@ class DeploymentItem(BaseModel):
 
 class DeploymentInfoResponse(BaseModel):
     items: list[DeploymentItem]
+
+
+# （lg0219）Ultralytics Platform VLM 标注建议配置：存入 settings.json 的 vlm 段。
+class VlmSettingsOut(BaseModel):
+    enabled: bool = False
+    api_base: str = "https://api.ultralytics.com"
+    model: str = "vlm-4b"
+    timeout_seconds: int = 60
+    api_key_configured: bool = False
+
+
+class VlmSettingsUpdate(BaseModel):
+    enabled: bool = False
+    api_base: str = Field(default="https://api.ultralytics.com", max_length=512)
+    model: str = Field(default="vlm-4b", max_length=64)
+    api_key: str | None = Field(default=None, description="留空表示沿用已保存的密钥。")
+    timeout_seconds: int = Field(default=60, ge=5, le=600)
+
+
+class VlmSettingsInternal(VlmSettingsOut):
+    api_key: str = ""

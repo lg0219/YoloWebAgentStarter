@@ -44,6 +44,10 @@ class Settings:
     agent_temperature: float = 0.2
     agent_auth_scheme: str = "bearer"
     agent_auth_header_name: str | None = None
+    vlm_api_base: str = "https://api.ultralytics.com"
+    vlm_model: str = "vlm-4b"
+    vlm_api_key: str | None = None
+    vlm_timeout_seconds: float = 60.0
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -88,6 +92,10 @@ class Settings:
             agent_temperature=max(0.0, min(float(os.getenv("YWA_AGENT_TEMPERATURE", "0.2")), 2.0)),
             agent_auth_scheme=(os.getenv("YWA_AGENT_AUTH_SCHEME") or "bearer").strip().lower() or "bearer",
             agent_auth_header_name=(os.getenv("YWA_AGENT_AUTH_HEADER_NAME") or "").strip() or None,
+            vlm_api_base=(os.getenv("YWA_VLM_API_BASE") or "https://api.ultralytics.com").strip(),
+            vlm_model=(os.getenv("YWA_VLM_MODEL") or "vlm-4b").strip(),
+            vlm_api_key=(os.getenv("YWA_VLM_API_KEY") or "").strip() or None,
+            vlm_timeout_seconds=max(5.0, min(float(os.getenv("YWA_VLM_TIMEOUT_SECONDS", "60")), 300.0)),
         )
 
     def ensure_directories(self) -> None:

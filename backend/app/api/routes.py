@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.routers import datasets, models, pipeline, sam, settings, system, training
+from app.api.routers import datasets, models, pipeline, sam, settings, system, training, vlm
 from app.agent.router import router as agent_router
 from app.auto_annotation.router import dataset_router as auto_annotation_dataset_router, task_router as auto_annotation_task_router
 from app.logs.router import router as logs_router
@@ -13,6 +13,7 @@ api_router.include_router(datasets.file_router)
 api_router.include_router(training.router)
 api_router.include_router(models.router)
 api_router.include_router(sam.router)
+api_router.include_router(vlm.router)
 api_router.include_router(settings.router)
 api_router.include_router(logs_router)
 api_router.include_router(auto_annotation_dataset_router)
